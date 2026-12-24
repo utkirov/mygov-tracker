@@ -139,3 +139,12 @@ describe('createBackup', () => {
     await expect(stageRestore('mygov-backup-x/../../y.mgbk', root)).rejects.toThrow();
   });
 });
+
+describe('cloud copies', () => {
+  it('only adds files and cleans up only old backups of the tracker', async () => {
+    const { remoteBackupCommands } = await import('../backup');
+    const [upload, cleanup] = remoteBackupCommands('/b/mygov-backup-2026-12-24_0300.mgbk', 'gdrive:x');
+    expect(upload).toEqual(['copy', '/b/mygov-backup-2026-12-24_0300.mgbk', 'gdrive:x']);
+    expect(cleanup).toEqual(['delete', 'gdrive:x', '--max-depth', '1', '--include', 'mygov-backup-*.mgbk', '--min-age', '90d']);
+  });
+});

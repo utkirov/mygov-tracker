@@ -188,6 +188,7 @@ export default async function SharePage({ params, searchParams }: { params: Prom
     const at = new Date(f.expectedAt);
     forecasts.set(f.applicationId, {
       date: at.toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric' }),
+      // eslint-disable-next-line react-hooks/purity -- rendered per request, relative to now by definition
       soon: at.getTime() < Date.now(),
       late: f.overdueDays !== null,
       typicalDays: f.typicalDays,

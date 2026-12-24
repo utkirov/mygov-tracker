@@ -12,6 +12,15 @@ const ORIGIN = 'https://oldmy.gov.uz:4433';
 // launched headless, while Chrome and Yandex Browser (Chromium) work.
 // SCREENSHOT_BROWSER in .env.local overrides the search.
 function browserCandidates(): string[] {
+  if (process.platform !== 'win32') {
+    return [
+      process.env.SCREENSHOT_BROWSER?.trim() ?? '',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/google-chrome',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+    ].filter(Boolean);
+  }
   const localAppData = process.env.LOCALAPPDATA ?? '';
   return [
     process.env.SCREENSHOT_BROWSER?.trim() ?? '',

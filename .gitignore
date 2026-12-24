@@ -64,6 +64,7 @@ next-env.d.ts
 /data/app-release/
 /data/push-schedule.json
 /data/backups/
+/data/server-pack/
 /data/backup-status.json
 /data/restore-*/
 /data/.backup-snapshot-*

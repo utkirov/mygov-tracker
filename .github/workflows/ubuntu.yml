@@ -1,0 +1,58 @@
+# Runs the real deploy scripts on a clean Ubuntu 24.04 — the system the tracker
+# is moving to. No secrets: the data is an empty test database.
+name: Ubuntu
+on:
+  push:
+    branches: [ubuntu-server]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          sudo cp -a "$GITHUB_WORKSPACE" /opt/mygov-tracker
+          sudo bash /opt/mygov-tracker/deploy/install.sh
+      - name: Tests (with OCR)
+        run: |
+          cd /opt/mygov-tracker
+          sudo -u tracker env HOME=/var/lib/tracker TZ=Asia/Tashkent npx jest
+      - name: Import test data and start
+        run: |
+          mkdir -p /tmp/pc/data && cd /tmp/pc
+          printf 'APP_TOKEN=%s\nBACKUP_KEY=%s\nBACKUP_DIR=G:\\x\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > .env.local
+          # Let the app create its schema, then stop it and pack like on the PC.
+          sudo chmod -R a+rX /opt/mygov-tracker
+          sudo -u tracker env LOCAL_APP_ROOT=/var/lib/tracker/seed bash -c 'mkdir -p $LOCAL_APP_ROOT/data && cd /opt/mygov-tracker && PORT=3055 timeout 40 node server.mjs || true'
+          sudo cp /var/lib/tracker/seed/data/local-db.sqlite* data/ && sudo chown -R "$USER" /tmp/pc
+          sudo mkdir -p /opt/mygov-tracker/data/server-pack && sudo chown "$USER" /opt/mygov-tracker/data/server-pack
+          sudo chmod a+rx /opt/mygov-tracker/data
+          node /opt/mygov-tracker/scripts/pack-for-server.mjs --from /tmp/pc --test
+          cp /opt/mygov-tracker/data/server-pack/tracker-data-test.tar.gz /tmp/
+          sudo bash /opt/mygov-tracker/deploy/import-data.sh /tmp/tracker-data-test.tar.gz
+      - name: Check the running service
+        run: |
+          curl -fs http://127.0.0.1:3040/api/health; echo
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3040/login)" = 200
+          # Listens on loopback only.
+          ss -ltnH 'sport = :3040' | tee /dev/stderr | grep -q '127.0.0.1:3040'
+          # A request through the tunnel must ask for a login.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'cf-connecting-ip: 203.0.113.5' http://127.0.0.1:3040/api/applications)" = 401
+          # The server comes back after a crash.
+          sudo pkill -9 -f server.mjs; sleep 25
+          curl -fs -o /dev/null http://127.0.0.1:3040/api/health
+          # Backup and Chrome as the service user.
+          curl -fs -X POST http://127.0.0.1:3040/api/backup; echo
+          sudo ls -la /var/backups/mygov-tracker | grep mgbk
+          cd /opt/mygov-tracker && sudo -u tracker env HOME=/var/lib/tracker node -e "
+            import('puppeteer-core').then(async ({ default: p }) => {
+              const b = await p.launch({ executablePath: '/usr/bin/google-chrome-stable', headless: true });
+              const t = await b.newPage(); await t.setContent('<h1>Проверка</h1>');
+              console.log('screenshot bytes', (await t.screenshot()).length); await b.close();
+            }).catch(e => { console.error(e); process.exit(1); })"
+      - name: Logs
+        if: always()
+        run: sudo tail -60 /opt/mygov-tracker/logs/server.log || true; sudo journalctl -u mygov-tracker --no-pager | tail -20

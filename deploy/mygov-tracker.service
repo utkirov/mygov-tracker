@@ -1,0 +1,31 @@
+[Unit]
+Description=TURON PROJECT Application Tracker
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=tracker
+Group=tracker
+WorkingDirectory=/opt/mygov-tracker
+Environment=NODE_ENV=production
+# Reminders at 10:00 and backups at 03:00 are local time.
+Environment=TZ=Asia/Tashkent
+# Only this machine: the internet comes in through cloudflared, which marks the
+# requests as public. Never 0.0.0.0 — proxy.ts trusts private addresses.
+Environment=HOST=127.0.0.1
+Environment=PORT=3040
+Environment=BACKUP_DIR=/var/backups/mygov-tracker
+# A PID left by a reboot may belong to another process now; systemd already
+# guarantees a single supervisor.
+ExecStartPre=/bin/rm -f /opt/mygov-tracker/data/supervisor.pid
+ExecStart=/usr/bin/node scripts/supervisor.mjs
+Restart=always
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+ProtectSystem=full
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

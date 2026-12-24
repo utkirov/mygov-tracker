@@ -1,7 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, appendFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { getArtifactsRootDir } from './application-artifacts';
@@ -203,6 +205,32 @@ export function selectBackupsToDelete(names: string[], keepDaily = KEEP_DAILY, k
   return dated.filter((d) => !keep.has(d.name)).map((d) => d.name);
 }
 
+/** Copies of a backup in the cloud are kept this long. */
+const REMOTE_KEEP = '90d';
+
+/**
+ * A server has no Google Drive folder, so with BACKUP_REMOTE set (an rclone
+ * path, e.g. `gdrive:mygov-backup`) every new backup is also uploaded there.
+ * `copy`, never `sync`: an empty local folder must not erase the cloud ones.
+ */
+export function remoteBackupCommands(file: string, remote: string): string[][] {
+  return [
+    ['copy', file, remote],
+    ['delete', remote, '--max-depth', '1', '--include', `${FILE_PREFIX}*${FILE_EXT}`, '--min-age', REMOTE_KEEP],
+  ];
+}
+
+async function uploadBackup(file: string): Promise<void> {
+  const remote = process.env.BACKUP_REMOTE?.trim();
+  if (!remote) return;
+  try {
+    for (const args of remoteBackupCommands(file, remote)) await promisify(execFile)('rclone', args, { timeout: 15 * 60_000 });
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    throw new Error(`копия сохранена на сервере, но не отправлена в облако: ${text.slice(0, 300)}`);
+  }
+}
+
 let running: Promise<BackupStatus> | null = null;
 
 /** Creates an encrypted backup of the SQLite database and all PDFs. Concurrent calls share one run. */
@@ -261,6 +289,7 @@ async function runBackup(rootPath: string | undefined, prune: boolean): Promise<
     if (prune) for (const old of selectBackupsToDelete(existing)) await rm(path.join(dir, old), { force: true });
 
     Object.assign(status, { lastSuccessAt: now.toISOString(), lastFile: finalName, lastSize: (await stat(path.join(dir, finalName))).size, lastError: null });
+    await uploadBackup(path.join(dir, finalName));
   } catch (error) {
     status.lastError = error instanceof Error ? error.message : String(error);
   } finally {

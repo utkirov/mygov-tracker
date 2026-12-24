@@ -22,7 +22,6 @@ import { parseAttachments, saveAttachmentList } from './attachments';
 import { produceCheckOutputs, type CheckOutputs } from './check-outputs';
 import { describeVerdicts, refreshChecklist, rejectionSummary } from './checklist-updates';
 import { openDb } from './sqlite-db';
-import { notifyErp } from './erp';
 import { notifyClientSubscribers } from './client-notify';
 import { downtimeMessage, startDowntimeWatch } from './downtime';
 import { sendPushToAll } from './push';
@@ -36,23 +35,35 @@ import {
 } from './telegram';
 import { getMyGovStatus, getStatusType, isCompletedStatus } from '@/types';
 
-let _timer: ReturnType<typeof setTimeout> | null = null;
-let _running = false;
-let _startedAt: string | null = null;
-let _lastCycleStartedAt: string | null = null;
-let _lastCycleFinishedAt: string | null = null;
-let _nextCycleAt: string | null = null;
-let _lastSummary: { checkedCount: number; changedCount: number; errorCount: number } | null = null;
+interface SchedulerState {
+  timer: ReturnType<typeof setTimeout> | null;
+  /** Bumped by every scheduleNext(); a slower earlier call must not set a second timer. */
+  generation: number;
+  running: boolean;
+  startedAt: string | null;
+  lastCycleStartedAt: string | null;
+  lastCycleFinishedAt: string | null;
+  nextCycleAt: string | null;
+  lastSummary: { checkedCount: number; changedCount: number; errorCount: number } | null;
+}
+
+// The build puts this module into several bundles (instrumentation, API routes,
+// the bot). With plain module variables each copy ran its own timer, so
+// «Проверить сейчас» left a second scheduler running next to the first one.
+const st: SchedulerState = ((globalThis as typeof globalThis & { __mgScheduler?: SchedulerState }).__mgScheduler ??= {
+  timer: null, generation: 0, running: false, startedAt: null,
+  lastCycleStartedAt: null, lastCycleFinishedAt: null, nextCycleAt: null, lastSummary: null,
+});
 const SCHEDULER_STATUS_PATH = join(process.cwd(), 'data', 'scheduler-status.json');
 
 function getServerSchedulerStatusSnapshot() {
   return {
-    running: _running,
-    startedAt: _startedAt,
-    lastCycleStartedAt: _lastCycleStartedAt,
-    lastCycleFinishedAt: _lastCycleFinishedAt,
-    nextCycleAt: _nextCycleAt,
-    lastSummary: _lastSummary,
+    running: st.running,
+    startedAt: st.startedAt,
+    lastCycleStartedAt: st.lastCycleStartedAt,
+    lastCycleFinishedAt: st.lastCycleFinishedAt,
+    nextCycleAt: st.nextCycleAt,
+    lastSummary: st.lastSummary,
   };
 }
 
@@ -318,10 +329,6 @@ export async function checkOne(
     newVerdicts: checklistUpdate?.newVerdicts.length ?? 0,
   }).catch(err => console.error('[Scheduler] Client notify error:', err));
 
-  // ERP «TPG Проекты»: изменения сразу, документы результата — когда скачаются (они приходят позже статуса).
-  if (changedFields.length > 0 || (checklistUpdate?.newVerdicts.length ?? 0) > 0) notifyErp(updatedEntry.id, 'changed');
-  if (completedNow) outputs.then(() => notifyErp(updatedEntry.id, 'documents')).catch(() => {});
-
   if (options.awaitOutputs) return { result, session, outputs: await outputs };
   return { result, session };
 }
@@ -329,12 +336,12 @@ export async function checkOne(
 // ── cycle ──────────────────────────────────────────────────────────────────
 
 async function runCycle(onlyIds?: string[]): Promise<void> {
-  if (_running) {
+  if (st.running) {
     console.log('[Scheduler] Cycle already running, skipping');
     return;
   }
-  _running = true;
-  _lastCycleStartedAt = new Date().toISOString();
+  st.running = true;
+  st.lastCycleStartedAt = new Date().toISOString();
   void persistSchedulerStatus();
 
   try {
@@ -377,7 +384,7 @@ async function runCycle(onlyIds?: string[]): Promise<void> {
     }
 
     console.log(`[Scheduler] Cycle done: checked=${checkedCount} changed=${changedCount} errors=${errorCount}`);
-    _lastSummary = { checkedCount, changedCount, errorCount };
+    st.lastSummary = { checkedCount, changedCount, errorCount };
     void persistSchedulerStatus();
 
     // Don't send cycle summary for retry runs — the original cycle already sent one
@@ -406,8 +413,8 @@ async function runCycle(onlyIds?: string[]): Promise<void> {
   } catch (err) {
     console.error('[Scheduler] Cycle error:', err);
   } finally {
-    _running = false;
-    _lastCycleFinishedAt = new Date().toISOString();
+    st.running = false;
+    st.lastCycleFinishedAt = new Date().toISOString();
     void persistSchedulerStatus();
   }
 }
@@ -415,33 +422,36 @@ async function runCycle(onlyIds?: string[]): Promise<void> {
 // ── scheduling ─────────────────────────────────────────────────────────────
 
 function scheduleNext(): void {
-  if (_timer) {
-    clearTimeout(_timer);
-    _timer = null;
+  if (st.timer) {
+    clearTimeout(st.timer);
+    st.timer = null;
   }
+  const generation = ++st.generation;
 
   readSettings().then(settings => {
+    if (generation !== st.generation) return;
     if (!settings.auto_check.enabled) {
       console.log('[Scheduler] Auto-check disabled, not scheduling');
-      _nextCycleAt = null;
+      st.nextCycleAt = null;
       void persistSchedulerStatus();
       return;
     }
     const intervalMs = (settings.auto_check.interval_minutes ?? 15) * 60 * 1000;
     console.log(`[Scheduler] Next cycle in ${settings.auto_check.interval_minutes ?? 15} min`);
-    _nextCycleAt = new Date(Date.now() + intervalMs).toISOString();
+    st.nextCycleAt = new Date(Date.now() + intervalMs).toISOString();
     void persistSchedulerStatus();
-    _timer = setTimeout(async () => {
-      _nextCycleAt = null;
+    st.timer = setTimeout(async () => {
+      st.nextCycleAt = null;
       void persistSchedulerStatus();
       await runCycle();
       scheduleNext();
     }, intervalMs);
   }).catch(err => {
     console.error('[Scheduler] Failed to read settings:', err);
-    _nextCycleAt = new Date(Date.now() + 60_000).toISOString();
+    if (generation !== st.generation) return;
+    st.nextCycleAt = new Date(Date.now() + 60_000).toISOString();
     void persistSchedulerStatus();
-    _timer = setTimeout(() => scheduleNext(), 60_000);
+    st.timer = setTimeout(() => scheduleNext(), 60_000);
   });
 }
 
@@ -481,13 +491,13 @@ async function runMaintenance(): Promise<void> {
 }
 
 export function startServerScheduler(): void {
-  if (_startedAt !== null) {
+  if (st.startedAt !== null) {
     console.log('[Scheduler] Start requested, but the scheduler is already active');
     return;
   }
 
   console.log('[Scheduler] Server-side auto-check started');
-  _startedAt = new Date().toISOString();
+  st.startedAt = new Date().toISOString();
   void persistSchedulerStatus();
   // Was the server off for a while? Say so (Telegram + push), then keep the heartbeat.
   void startDowntimeWatch(async downtime => {
@@ -503,9 +513,10 @@ export function startServerScheduler(): void {
 }
 
 export function stopServerScheduler(): void {
-  if (_timer) { clearTimeout(_timer); _timer = null; }
-  _startedAt = null;
-  _nextCycleAt = null;
+  if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+  st.generation++;
+  st.startedAt = null;
+  st.nextCycleAt = null;
   void persistSchedulerStatus();
   console.log('[Scheduler] Stopped');
 }

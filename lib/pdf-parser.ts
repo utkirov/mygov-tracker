@@ -2,7 +2,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pdf: (buffer: Buffer) => Promise<{ text: string }> = require('pdf-parse');
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -96,22 +96,39 @@ export function looksLikeScannedPdf(text: string): boolean {
   return text.trim().length < 100;
 }
 
+const OCR_MAX_PAGES = 10;
+
+/** Ubuntu server: pdftoppm (poppler-utils) + tesseract with rus and uzb, see deploy/install.sh. */
+async function ocrWithTesseract(pdfPath: string, dir: string): Promise<string> {
+  await execFileAsync('pdftoppm', ['-r', '200', '-l', String(OCR_MAX_PAGES), '-png', pdfPath, join(dir, 'page')], { timeout: 60_000 });
+  const pages = (await readdir(dir)).filter(name => name.endsWith('.png')).sort();
+  const texts: string[] = [];
+  for (const page of pages) {
+    // --psm 6: one block, so «label   value» of the my.gov table stays on one line.
+    const { stdout } = await execFileAsync(
+      'tesseract', [join(dir, page), 'stdout', '-l', 'rus+uzb', '--psm', '6'],
+      { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, timeout: 60_000 }
+    );
+    texts.push(stdout);
+  }
+  return texts.join('\n');
+}
+
 /**
- * Windows-native OCR fallback for scanned PDFs — renders each page and
+ * OCR fallback for scanned PDFs. On Linux — tesseract; on Windows — native: — renders each page and
  * recognizes text via WinRT (Windows.Data.Pdf + Windows.Media.Ocr, see
  * scripts/ocr-pdf.ps1), no external dependency or model download. Returns
- * null (not throw) on any failure — non-Windows, the Russian OCR language
+ * null (not throw) on any failure — tesseract or the Russian OCR language
  * pack isn't installed, timeout, etc. — since this is a best-effort
  * enrichment; the caller already has pdf-parse's (empty) result to fall
  * back to.
  */
 export async function ocrPdfBuffer(buffer: Buffer): Promise<string | null> {
-  if (process.platform !== 'win32') return null;
-
   const dir = await mkdtemp(join(tmpdir(), 'mygov-ocr-'));
   const pdfPath = join(dir, 'input.pdf');
   try {
     await writeFile(pdfPath, buffer);
+    if (process.platform !== 'win32') return (await ocrWithTesseract(pdfPath, dir)).trim() || null;
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', OCR_SCRIPT_PATH, '-PdfPath', pdfPath],
