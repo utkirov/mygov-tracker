@@ -42,7 +42,7 @@ jobs:
           # A request through the tunnel must ask for a login.
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'cf-connecting-ip: 203.0.113.5' http://127.0.0.1:3040/api/applications)" = 401
           # The server comes back after a crash.
-          sudo pkill -9 -f server.mjs; sleep 25
+          sudo pkill -9 -f '[s]erver.mjs'; sleep 25
           curl -fs -o /dev/null http://127.0.0.1:3040/api/health
           # Backup and Chrome as the service user.
           curl -fs -X POST http://127.0.0.1:3040/api/backup; echo
