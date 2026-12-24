@@ -19,18 +19,18 @@ jobs:
       - name: Tests (with OCR)
         run: |
           cd /opt/mygov-tracker
-          sudo -u tracker env HOME=/var/lib/tracker TZ=Asia/Tashkent npx jest
+          sudo -u tracker env HOME=/var/lib/tracker PATH=/usr/bin:/bin TZ=Asia/Tashkent npx jest
       - name: Import test data and start
         run: |
           mkdir -p /tmp/pc/data && cd /tmp/pc
           printf 'APP_TOKEN=%s\nBACKUP_KEY=%s\nBACKUP_DIR=G:\\x\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > .env.local
           # Let the app create its schema, then stop it and pack like on the PC.
           sudo chmod -R a+rX /opt/mygov-tracker
-          sudo -u tracker env LOCAL_APP_ROOT=/var/lib/tracker/seed bash -c 'mkdir -p $LOCAL_APP_ROOT/data && cd /opt/mygov-tracker && PORT=3055 timeout 40 node server.mjs || true'
+          sudo -u tracker env PATH=/usr/bin:/bin LOCAL_APP_ROOT=/var/lib/tracker/seed bash -c 'mkdir -p $LOCAL_APP_ROOT/data && cd /opt/mygov-tracker && PORT=3055 timeout 40 node server.mjs || true'
           sudo bash -c 'cp /var/lib/tracker/seed/data/local-db.sqlite* /tmp/pc/data/' && sudo chown -R "$USER" /tmp/pc
           sudo mkdir -p /opt/mygov-tracker/data/server-pack && sudo chown "$USER" /opt/mygov-tracker/data/server-pack
           sudo chmod a+rx /opt/mygov-tracker/data
-          node /opt/mygov-tracker/scripts/pack-for-server.mjs --from /tmp/pc --test
+          /usr/bin/node /opt/mygov-tracker/scripts/pack-for-server.mjs --from /tmp/pc --test
           cp /opt/mygov-tracker/data/server-pack/tracker-data-test.tar.gz /tmp/
           sudo bash /opt/mygov-tracker/deploy/import-data.sh /tmp/tracker-data-test.tar.gz
       - name: Check the running service
@@ -47,7 +47,7 @@ jobs:
           # Backup and Chrome as the service user.
           curl -fs -X POST http://127.0.0.1:3040/api/backup; echo
           sudo ls -la /var/backups/mygov-tracker | grep mgbk
-          cd /opt/mygov-tracker && sudo -u tracker env HOME=/var/lib/tracker node -e "
+          cd /opt/mygov-tracker && sudo -u tracker env HOME=/var/lib/tracker /usr/bin/node -e "
             import('puppeteer-core').then(async ({ default: p }) => {
               const b = await p.launch({ executablePath: '/usr/bin/google-chrome-stable', headless: true });
               const t = await b.newPage(); await t.setContent('<h1>Проверка</h1>');

@@ -2,6 +2,7 @@
 // The running server can't swap its own SQLite file — several bundles hold
 // open handles — so the restore is staged in data/restore-pending/ and the
 // server exits. server.mjs calls this before Next.js (and the database) starts.
+/* eslint-disable @typescript-eslint/no-require-imports */
 const { existsSync, mkdirSync, readFileSync, renameSync, rmSync } = require('node:fs');
 const path = require('node:path');
 

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -37,3 +37,9 @@ function hasTools(): boolean {
   expect(parsed.verification_password).toBe('11214');
   expect(parsed.status).toMatch(/обработке/i);
 }, 90_000);
+
+// The status PDF is skipped without a font, so make sure the server has one.
+(process.platform === 'linux' ? it : it.skip)('has the fonts for the status PDF', () => {
+  expect(existsSync('/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf')).toBe(true);
+  expect(existsSync('/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf')).toBe(true);
+});

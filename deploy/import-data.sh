@@ -5,6 +5,7 @@
 set -euo pipefail
 
 APP=/opt/mygov-tracker
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 ARCHIVE=${1:?Укажите архив: import-data.sh <tracker-data.tar.gz>}
 [ "$(id -u)" = 0 ] || { echo "Запустите через sudo"; exit 1; }
 [ -f "$ARCHIVE" ] || { echo "Нет файла $ARCHIVE"; exit 1; }

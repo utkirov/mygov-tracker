@@ -18,8 +18,11 @@ import { CHANGE_FIELD_LABELS } from './status-checker';
 // Windows install this app targets — rather than bundling a redistributable
 // font file.
 const WINDOWS_FONTS_DIR = 'C:\\Windows\\Fonts';
-const REGULAR_FONT_PATH = join(WINDOWS_FONTS_DIR, 'arial.ttf');
-const BOLD_FONT_PATH = join(WINDOWS_FONTS_DIR, 'arialbd.ttf');
+// Ubuntu server: Liberation Sans, same metrics as Arial (fonts-liberation, deploy/install.sh).
+const LINUX_FONTS_DIR = '/usr/share/fonts/truetype/liberation';
+const onWindows = process.platform === 'win32';
+const REGULAR_FONT_PATH = onWindows ? join(WINDOWS_FONTS_DIR, 'arial.ttf') : `${LINUX_FONTS_DIR}/LiberationSans-Regular.ttf`;
+const BOLD_FONT_PATH = onWindows ? join(WINDOWS_FONTS_DIR, 'arialbd.ttf') : `${LINUX_FONTS_DIR}/LiberationSans-Bold.ttf`;
 
 const PAGE_WIDTH = 595; // A4 at 72dpi
 const PAGE_HEIGHT = 842;
@@ -95,7 +98,7 @@ export async function buildStatusSnapshotPdf(args: {
   nextValues: Record<LocalDbApplicationChangeField, string | null>;
 }): Promise<Buffer | null> {
   if (!existsSync(REGULAR_FONT_PATH) || !existsSync(BOLD_FONT_PATH)) {
-    console.error('[StatusPdf] Arial not found under C:\\Windows\\Fonts — skipping PDF generation.');
+    console.error(`[StatusPdf] Font not found: ${REGULAR_FONT_PATH} — skipping PDF generation.`);
     return null;
   }
 

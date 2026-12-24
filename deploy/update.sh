@@ -5,6 +5,8 @@
 set -uo pipefail
 
 APP=/opt/mygov-tracker
+# The same Node as in the service (see install.sh).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [ "$(id -u)" = 0 ] || { echo "Запустите через sudo"; exit 1; }
 as_tracker() { runuser -u tracker -- env HOME=/var/lib/tracker bash -c "cd $APP && $1"; }
 build() { as_tracker "npm ci --no-audit --no-fund && npm run build"; }

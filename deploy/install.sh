@@ -11,6 +11,8 @@ BACKUPS=/var/backups/mygov-tracker
 [ -f "$APP/server.mjs" ] || { echo "Код должен лежать в $APP"; exit 1; }
 [ "$(dpkg --print-architecture)" = amd64 ] || { echo "Нужен сервер x86-64 (Google Chrome для ARM нет)"; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
+# The service runs /usr/bin/node; native modules must be built for exactly that one.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 echo "== 1/6 Программы"
 apt-get update -q
