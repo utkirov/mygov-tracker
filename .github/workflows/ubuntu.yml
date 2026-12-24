@@ -47,7 +47,8 @@ jobs:
           # Backup and Chrome as the service user.
           curl -fs -X POST http://127.0.0.1:3040/api/backup; echo
           sudo ls -la /var/backups/mygov-tracker | grep mgbk
-          cd /opt/mygov-tracker && sudo -u tracker env HOME=/var/lib/tracker /usr/bin/node -e "
+          # Same user, home and restrictions as in mygov-tracker.service.
+          sudo systemd-run --quiet --pipe --wait -p User=tracker -p Group=tracker -p WorkingDirectory=/opt/mygov-tracker -p ProtectSystem=full -p UMask=0077 /usr/bin/node -e "
             import('puppeteer-core').then(async ({ default: p }) => {
               const b = await p.launch({ executablePath: '/usr/bin/google-chrome-stable', headless: true });
               const t = await b.newPage(); await t.setContent('<h1>Проверка</h1>');
