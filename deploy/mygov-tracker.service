@@ -16,6 +16,16 @@ Environment=TZ=Asia/Tashkent
 Environment=HOST=127.0.0.1
 Environment=PORT=3040
 Environment=BACKUP_DIR=/var/backups/mygov-tracker
+# Other sites share this server, so a request from 127.0.0.1 must log in too.
+Environment=REQUIRE_LOGIN=1
+# Normally 150-320 MB; the limits cover Chrome and OCR (one at a time, see
+# lib/heavy-job.ts) and keep the tracker from starving its neighbours. If
+# something is killed for memory, only that process goes, not the whole service.
+Environment=NODE_OPTIONS=--max-old-space-size=512
+MemoryHigh=900M
+MemoryMax=1100M
+MemorySwapMax=1G
+OOMPolicy=continue
 # A PID left by a reboot may belong to another process now; systemd already
 # guarantees a single supervisor.
 ExecStartPre=/bin/rm -f /opt/mygov-tracker/data/supervisor.pid

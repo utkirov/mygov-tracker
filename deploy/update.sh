@@ -9,7 +9,7 @@ APP=/opt/mygov-tracker
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [ "$(id -u)" = 0 ] || { echo "Запустите через sudo"; exit 1; }
 as_tracker() { runuser -u tracker -- env HOME=/var/lib/tracker bash -c "cd $APP && $1"; }
-build() { as_tracker "npm ci --no-audit --no-fund && npm run build"; }
+build() { bash "$APP/deploy/build.sh"; }
 start() {
   install -m 644 "$APP/deploy/mygov-tracker.service" /etc/systemd/system/mygov-tracker.service
   systemctl daemon-reload

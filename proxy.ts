@@ -52,7 +52,9 @@ export function proxy(request: NextRequest) {
   // Requests from the internet (Cloudflare Tunnel / public domain): login only.
   // No IP trust (tunnel traffic arrives from 127.0.0.1) and no APP_TOKEN —
   // a valid signed session (cookie or Bearer for the Android app) is required.
-  if (isPublicRequest(host, request.headers.get('x-app-via-tunnel'))) {
+  // REQUIRE_LOGIN=1 (the shared Ubuntu server) treats every request this way:
+  // other sites run on the same machine, so 127.0.0.1 proves nothing there.
+  if (process.env.REQUIRE_LOGIN === '1' || isPublicRequest(host, request.headers.get('x-app-via-tunnel'))) {
     const pathname = request.nextUrl.pathname;
     if (isApiRoute && isCrossSiteRequest(request.method, request.headers.get('origin'), request.headers.get('sec-fetch-site'), host)) {
       return NextResponse.json({ error: 'Cross-site request blocked' }, { status: 403 });

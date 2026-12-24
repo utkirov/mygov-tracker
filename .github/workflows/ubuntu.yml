@@ -15,7 +15,9 @@ jobs:
       - name: Install
         run: |
           sudo cp -a "$GITHUB_WORKSPACE" /opt/mygov-tracker
+          sudo swapoff -a # like a new VPS: install.sh must add its own swap
           sudo bash /opt/mygov-tracker/deploy/install.sh
+          swapon --show | grep -q /swapfile-tracker
       - name: Tests (with OCR)
         run: |
           cd /opt/mygov-tracker
@@ -41,10 +43,17 @@ jobs:
           ss -ltnH 'sport = :3040' | tee /dev/stderr | grep -q '127.0.0.1:3040'
           # A request through the tunnel must ask for a login.
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'cf-connecting-ip: 203.0.113.5' http://127.0.0.1:3040/api/applications)" = 401
+          # So must a request from another site on this server.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3040/api/applications)" = 401
           # The server comes back after a crash.
           sudo pkill -9 -f '[s]erver.mjs'; sleep 25
           curl -fs -o /dev/null http://127.0.0.1:3040/api/health
-          # Backup and Chrome as the service user.
+          # Backup and Chrome as the service user. The test database has no
+          # account, so the login is switched off for this part only.
+          sudo mkdir -p /etc/systemd/system/mygov-tracker.service.d
+          printf '[Service]\nEnvironment=REQUIRE_LOGIN=0\n' | sudo tee /etc/systemd/system/mygov-tracker.service.d/ci.conf
+          sudo systemctl daemon-reload && sudo systemctl restart mygov-tracker
+          for _ in $(seq 1 40); do curl -fs -o /dev/null http://127.0.0.1:3040/api/health && break; sleep 1; done
           curl -fs -X POST http://127.0.0.1:3040/api/backup; echo
           sudo ls -la /var/backups/mygov-tracker | grep mgbk
           # Same user, home and restrictions as in mygov-tracker.service.
@@ -54,6 +63,54 @@ jobs:
               const t = await b.newPage(); await t.setContent('<h1>Проверка</h1>');
               console.log('screenshot bytes', (await t.screenshot()).length); await b.close();
             }).catch(e => { console.error(e); process.exit(1); })"
+      - name: Scans and screenshots within the limits of a 2 GB server
+        run: |
+          cat > /tmp/load.sh <<'EOF'
+          set -e
+          cd /tmp/load
+          printf '<meta charset=utf-8><h1>Согласование проектно-сметной документации</h1><p>Номер заявки 369912844</p><p>Состояние В обработке</p>' > a.html
+          google-chrome-stable --headless --disable-gpu --user-data-dir=/tmp/load/profile --window-size=1240,1754 --screenshot=/tmp/load/a.png file:///tmp/load/a.html
+          python3 - <<'PY'
+          from PIL import Image
+          page = Image.open('/tmp/load/a.png').convert('RGB')
+          page.save('/tmp/load/scan.pdf', save_all=True, append_images=[page] * 5, resolution=150)
+          PY
+          EOF
+          sed -i 's/^          //' /tmp/load.sh
+          sudo apt-get install -y -q python3-pil >/dev/null
+          mkdir -p /tmp/load && bash /tmp/load.sh
+          # Four scans at once: the service has to queue them and stay reachable.
+          for i in 1 2 3 4; do curl -s -m 280 -F "file=@/tmp/load/scan.pdf;type=application/pdf" http://127.0.0.1:3040/api/applications/parse-pdf -o /tmp/load/$i.json & done
+          sleep 3
+          curl -fs -m 10 -o /dev/null -w 'site answers during OCR in %{time_total} s\n' http://127.0.0.1:3040/login
+          echo "tesseract processes: $(pgrep -c -x tesseract || true)"
+          wait
+          cat /tmp/load/*.json; echo
+          test "$(cat /tmp/load/*.json | grep -o 369912844 | wc -l)" -ge 4
+          echo "service peak: $(( $(cat /sys/fs/cgroup/system.slice/mygov-tracker.service/memory.peak) / 1048576 )) MB"
+          # The app's own Chrome code under the same limits as the service.
+          sudo systemd-run --pipe --wait -p User=tracker -p WorkingDirectory=/opt/mygov-tracker -p MemoryMax=1100M -p MemorySwapMax=1G -p OOMPolicy=continue \
+            -E HOME=/var/lib/tracker -E PATH=/usr/bin:/bin npx jest -i status-screenshot ocr-linux heavy-job
+          test "$(systemctl show -p NRestarts --value mygov-tracker)" = 0
+          ! sudo journalctl -k --no-pager | grep -i 'out of memory'
+      - name: Update script
+        run: |
+          # A new commit in a local origin: update.sh has to fetch, build and start it.
+          sudo rm /etc/systemd/system/mygov-tracker.service.d/ci.conf
+          sudo git config --global --add safe.directory '*'
+          sudo git clone -q --bare "$GITHUB_WORKSPACE" /var/lib/tracker/origin.git
+          sudo git clone -q -b ubuntu-server /var/lib/tracker/origin.git /tmp/next-version
+          sudo git -C /tmp/next-version -c user.name=ci -c user.email=ci@localhost commit -q --allow-empty -m next
+          sudo git -C /tmp/next-version push -q origin ubuntu-server
+          want=$(sudo git -C /tmp/next-version rev-parse HEAD)
+          sudo chown -R tracker:tracker /var/lib/tracker/origin.git
+          sudo -u tracker git -C /opt/mygov-tracker remote set-url origin /var/lib/tracker/origin.git
+          sudo -u tracker git -C /opt/mygov-tracker fetch -q origin '+refs/heads/*:refs/remotes/origin/*'
+          sudo -u tracker git -C /opt/mygov-tracker checkout -q -B ubuntu-server --track origin/ubuntu-server
+          sudo -u tracker git -C /opt/mygov-tracker reset -q --hard "$GITHUB_SHA"
+          sudo bash /opt/mygov-tracker/deploy/update.sh
+          test "$(sudo -u tracker git -C /opt/mygov-tracker rev-parse HEAD)" = "$want"
+          curl -fs http://127.0.0.1:3040/api/health; echo
       - name: Logs
         if: always()
         run: sudo tail -60 /opt/mygov-tracker/logs/server.log || true; sudo journalctl -u mygov-tracker --no-pager | tail -20

@@ -1,6 +1,7 @@
 // lib/status-screenshot.ts
 import { existsSync } from 'node:fs';
 
+import { runHeavyJob } from './heavy-job';
 import type { FetchedApplicationPage } from './status-checker';
 
 const ORIGIN = 'https://oldmy.gov.uz:4433';
@@ -61,12 +62,16 @@ export async function captureApplicationStatusScreenshot(
     ? redactedHtml.replace('<head>', `<head><base href="${ORIGIN}/">`)
     : `<base href="${ORIGIN}/">${redactedHtml}`;
 
+  return runHeavyJob(() => render(executablePath, patched));
+}
+
+async function render(executablePath: string, html: string): Promise<Buffer | null> {
   let tab: Awaited<ReturnType<Browser['newPage']>> | null = null;
   try {
     const browser = await getBrowser(executablePath);
     tab = await browser.newPage();
     await tab.setViewport({ width: 1000, height: 800 });
-    await tab.setContent(patched, { waitUntil: 'load', timeout: 20000 });
+    await tab.setContent(html, { waitUntil: 'load', timeout: 20000 });
     const buffer = await tab.screenshot({ fullPage: true, type: 'png' });
     return Buffer.from(buffer);
   } catch (err) {
@@ -80,34 +85,48 @@ export async function captureApplicationStatusScreenshot(
 }
 
 // One Chrome reused across screenshots (launching it costs several seconds),
-// closed after 5 idle minutes so it doesn't sit in memory between cycles.
+// closed soon after the last one: it holds more memory than the tracker itself.
+// The state is on globalThis because the build keeps several copies of this
+// module, and each copy used to start its own Chrome.
 type Browser = Awaited<ReturnType<(typeof import('puppeteer-core'))['default']['launch']>>;
-const IDLE_CLOSE_MS = 5 * 60 * 1000;
-let browserPromise: Promise<Browser> | null = null;
-let idleTimer: ReturnType<typeof setTimeout> | null = null;
+const IDLE_CLOSE_MS = 20 * 1000;
+const g = globalThis as typeof globalThis & {
+  __mgChrome?: { browser: Promise<Browser> | null; idleTimer: ReturnType<typeof setTimeout> | null };
+};
+const st = (g.__mgChrome ??= { browser: null, idleTimer: null });
 
 function getBrowser(executablePath: string): Promise<Browser> {
-  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
-  if (!browserPromise) {
+  if (st.idleTimer) { clearTimeout(st.idleTimer); st.idleTimer = null; }
+  if (!st.browser) {
     // Dynamic import — puppeteer-core is ESM-only; a static import would break
     // under Jest's CommonJS transform, and it stays unloaded without a browser.
-    browserPromise = import('puppeteer-core').then(({ default: puppeteer }) => puppeteer.launch({ executablePath, headless: true }));
-    browserPromise.then((b) => b.on('disconnected', () => { browserPromise = null; })).catch(() => { browserPromise = null; });
+    const launched = import('puppeteer-core').then(({ default: puppeteer }) => puppeteer.launch({
+      executablePath,
+      headless: true,
+      args: ['--disable-gpu', '--disable-extensions', '--renderer-process-limit=1'],
+    }));
+    st.browser = launched;
+    const forget = () => { if (st.browser === launched) st.browser = null; };
+    launched.then((b) => b.on('disconnected', forget)).catch(forget);
   }
-  return browserPromise;
+  return st.browser;
 }
 
 function scheduleIdleClose(): void {
-  if (idleTimer) clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => void closeBrowser(), IDLE_CLOSE_MS);
-  idleTimer.unref?.();
+  if (st.idleTimer) clearTimeout(st.idleTimer);
+  // Through the queue, so it cannot close Chrome under a running screenshot.
+  st.idleTimer = setTimeout(() => {
+    st.idleTimer = null;
+    void runHeavyJob(async () => { if (!st.idleTimer) await closeBrowser(); });
+  }, IDLE_CLOSE_MS);
+  st.idleTimer.unref?.();
 }
 
 export { closeBrowser as closeScreenshotBrowser };
 
 async function closeBrowser(): Promise<void> {
-  const pending = browserPromise;
-  browserPromise = null;
-  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  const pending = st.browser;
+  st.browser = null;
+  if (st.idleTimer) { clearTimeout(st.idleTimer); st.idleTimer = null; }
   await pending?.then((b) => b.close()).catch(() => {});
 }

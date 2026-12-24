@@ -18,6 +18,7 @@ describe('proxy', () => {
     process.env.APP_TOKEN = TOKEN;
     process.env.APP_TRUSTED_CLIENT_IP = '1';
     delete process.env.APP_ALLOWED_HOSTS;
+    delete process.env.REQUIRE_LOGIN;
   });
 
   afterAll(() => {
@@ -34,6 +35,14 @@ describe('proxy', () => {
   it('trusts a private socket address when server.mjs vouches for it', () => {
     const response = proxy(makeRequest('/api/applications', { headers: { 'x-forwarded-for': '192.168.1.20' } }));
     expect(response.status).toBe(200);
+  });
+
+  it('with REQUIRE_LOGIN asks even this machine to log in', () => {
+    process.env.REQUIRE_LOGIN = '1';
+    const local = { headers: { 'x-forwarded-for': '127.0.0.1', cookie: `app_token=${TOKEN}` } };
+    expect(proxy(makeRequest('/api/applications', local)).status).toBe(401);
+    expect(proxy(makeRequest('/', local)).status).toBe(307);
+    expect(proxy(makeRequest('/api/health', local)).status).toBe(200);
   });
 
   it('ignores x-forwarded-for when not running behind server.mjs', () => {

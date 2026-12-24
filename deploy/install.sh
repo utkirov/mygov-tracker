@@ -14,6 +14,18 @@ export DEBIAN_FRONTEND=noninteractive
 # The service runs /usr/bin/node; native modules must be built for exactly that one.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
+# A 2 GB server needs swap for the build and for Chrome. An existing one is kept.
+if [ "$(awk '/^SwapTotal/{print $2}' /proc/meminfo)" -lt 1500000 ] && [ ! -e /swapfile-tracker ]; then
+  echo "== Файл подкачки 2 ГБ"
+  dd if=/dev/zero of=/swapfile-tracker bs=1M count=2048 status=none
+  chmod 600 /swapfile-tracker
+  mkswap /swapfile-tracker >/dev/null
+  swapon /swapfile-tracker
+  echo '/swapfile-tracker none swap sw 0 0' >> /etc/fstab
+  echo 'vm.swappiness=10' > /etc/sysctl.d/60-tracker-swap.conf
+  sysctl -q -p /etc/sysctl.d/60-tracker-swap.conf
+fi
+
 echo "== 1/6 Программы"
 apt-get update -q
 apt-get install -y -q ca-certificates curl gnupg git build-essential python3 ufw rclone \
@@ -40,7 +52,7 @@ install -d -o tracker -g tracker "$APP/data" "$APP/logs"
 chown -R tracker:tracker "$APP"
 
 echo "== 3/6 Сборка"
-runuser -u tracker -- bash -c "cd $APP && HOME=/var/lib/tracker npm ci --no-audit --no-fund && HOME=/var/lib/tracker npm run build"
+bash "$APP/deploy/build.sh"
 
 echo "== 4/6 Служба"
 install -m 644 "$APP/deploy/mygov-tracker.service" /etc/systemd/system/mygov-tracker.service

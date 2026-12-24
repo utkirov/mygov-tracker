@@ -9,6 +9,9 @@ import { promisify } from 'node:util';
 
 import type { ParsedPdf } from '@/types';
 
+import { runHeavyJob } from './heavy-job';
+import { closeScreenshotBrowser } from './status-screenshot';
+
 const execFileAsync = promisify(execFile);
 const OCR_SCRIPT_PATH = join(process.cwd(), 'scripts', 'ocr-pdf.ps1');
 
@@ -107,7 +110,8 @@ async function ocrWithTesseract(pdfPath: string, dir: string): Promise<string> {
     // --psm 6: one block, so «label   value» of the my.gov table stays on one line.
     const { stdout } = await execFileAsync(
       'tesseract', [join(dir, page), 'stdout', '-l', 'rus+uzb', '--psm', '6'],
-      { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, timeout: 60_000 }
+      // One thread: the second core stays free for the site.
+      { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, timeout: 60_000, env: { ...process.env, OMP_THREAD_LIMIT: '1' } }
     );
     texts.push(stdout);
   }
@@ -123,7 +127,14 @@ async function ocrWithTesseract(pdfPath: string, dir: string): Promise<string> {
  * enrichment; the caller already has pdf-parse's (empty) result to fall
  * back to.
  */
-export async function ocrPdfBuffer(buffer: Buffer): Promise<string | null> {
+export function ocrPdfBuffer(buffer: Buffer): Promise<string | null> {
+  return runHeavyJob(async () => {
+    await closeScreenshotBrowser(); // free Chrome's memory first
+    return ocr(buffer);
+  });
+}
+
+async function ocr(buffer: Buffer): Promise<string | null> {
   const dir = await mkdtemp(join(tmpdir(), 'mygov-ocr-'));
   const pdfPath = join(dir, 'input.pdf');
   try {
