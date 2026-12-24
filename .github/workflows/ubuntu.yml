@@ -27,7 +27,7 @@ jobs:
           # Let the app create its schema, then stop it and pack like on the PC.
           sudo chmod -R a+rX /opt/mygov-tracker
           sudo -u tracker env LOCAL_APP_ROOT=/var/lib/tracker/seed bash -c 'mkdir -p $LOCAL_APP_ROOT/data && cd /opt/mygov-tracker && PORT=3055 timeout 40 node server.mjs || true'
-          sudo cp /var/lib/tracker/seed/data/local-db.sqlite* data/ && sudo chown -R "$USER" /tmp/pc
+          sudo bash -c 'cp /var/lib/tracker/seed/data/local-db.sqlite* /tmp/pc/data/' && sudo chown -R "$USER" /tmp/pc
           sudo mkdir -p /opt/mygov-tracker/data/server-pack && sudo chown "$USER" /opt/mygov-tracker/data/server-pack
           sudo chmod a+rx /opt/mygov-tracker/data
           node /opt/mygov-tracker/scripts/pack-for-server.mjs --from /tmp/pc --test
